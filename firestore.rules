@@ -1,0 +1,243 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive Helpers
+    function isValidId(id) { return id is string && id.size() > 0 && id.size() <= 128; }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function getUserEmail() { return ('email' in request.auth.token) ? request.auth.token.email : ''; }
+    function isAdmin() { return request.auth != null && getUserEmail() == 'arun2kumarkushwaha@gmail.com'; }
+
+    // User Validation
+    function isValidUser(data) {
+      return data.keys().hasAll(['name', 'email', 'subscriptionStatus', 'isAdmin', 'isBlocked']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.email is string &&
+             data.subscriptionStatus in ["Active", "Expired", "Blocked", "None", "Pending"] &&
+             data.isAdmin is bool &&
+             data.isBlocked is bool;
+    }
+
+    // likes validation
+    function isValidLike(data) {
+        return data.keys().hasAll(['timestamp']) && data.timestamp is number;
+    }
+
+    // comment validation
+    function isValidComment(data) {
+        return data.keys().hasAll(['userId', 'userName', 'text', 'timestamp']) &&
+               data.userId == request.auth.uid &&
+               data.userName is string && data.userName.size() <= 100 &&
+               data.text is string && data.text.size() > 0 && data.text.size() <= 1000 &&
+               data.timestamp is number;
+    }
+
+    match /test/connection {
+      allow read: if true;
+    }
+
+    // Videos
+    match /videos/{videoId} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views']) &&
+        (
+            (!('views' in resource.data) && request.resource.data.views >= 1) ||
+            (('views' in resource.data) && request.resource.data.views >= resource.data.views)
+        )
+      );
+    }
+
+    // Views
+    match /views/{videoId}/userViews/{userId} {
+      allow get: if isValidId(videoId) && isValidId(userId);
+      allow list: if false; // No need to list views
+      allow create: if isValidId(videoId) && isValidId(userId) && request.auth.uid == userId;
+      allow update: if isValidId(videoId) && isValidId(userId) && request.auth.uid == userId;
+    }
+    match /subscriptions/{planId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /user_subscriptions/{subscriptionId} {
+      allow get: if isSignedIn() && ((resource.data.get('user_id', '') == request.auth.uid) || (resource.data.get('userId', '') == request.auth.uid) || isAdmin());
+      allow list: if isAdmin() || (resource.data.get('status', '') == 'approved') || (isSignedIn() && (resource.data.get('userId', '') == request.auth.uid || resource.data.get('user_id', '') == request.auth.uid));
+      allow create: if isSignedIn() && (incoming().get('user_id', '') == request.auth.uid || incoming().get('userId', '') == request.auth.uid);
+      allow update: if isAdmin() || (isSignedIn() && (resource.data.get('user_id', '') == request.auth.uid || resource.data.get('userId', '') == request.auth.uid) && incoming().diff(resource.data).affectedKeys().hasOnly(['status']) && incoming().status == 'expired');
+      allow delete: if isAdmin();
+    }
+
+    // User Images (for cleanup)
+    match /user_images/{imageId} {
+      allow get: if isSignedIn() && (resource.data.get('userId', '') == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && incoming().get('userId', '') == request.auth.uid;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // 1. Users
+    match /users/{userId} {
+      allow read: if request.auth != null && (
+          request.auth.uid == userId || 
+          getUserEmail() == 'arun2kumarkushwaha@gmail.com' ||
+          (resource == null || resource.data.get('referredBy', null) == request.auth.uid) // allow list for referrals counting
+      );
+      allow create: if request.auth != null && request.auth.uid == userId;
+      allow update: if request.auth != null && (getUserEmail() == 'arun2kumarkushwaha@gmail.com' || (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionStatus', 'profileImage', 'name', 'bio', 'email', 'isAdmin', 'isBlocked', 'referredBy']) && incoming().get('isAdmin', existing().get('isAdmin', false)) == existing().get('isAdmin', false) && incoming().get('isBlocked', existing().get('isBlocked', false)) == existing().get('isBlocked', false)));
+      allow delete: if request.auth != null && getUserEmail() == 'arun2kumarkushwaha@gmail.com';
+    }
+
+    // Referral System
+    match /referral_users/{userId} {
+      allow read, write: if isSignedIn() && request.auth.uid == userId;
+      allow read: if isAdmin() || true; // allow others to find referral users by refId
+      allow list: if isSignedIn(); 
+    }
+
+    match /reward_logs/{logId} {
+      allow get: if isSignedIn() && (resource.data.get('referrerId', '') == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.get('referrerId', '') == request.auth.uid);
+      allow create, update: if isSignedIn(); // In real app, make it via Cloud Functions, for now allow it.
+    }
+
+    // Complaints System
+    match /complaints/{complaintId} {
+      allow get: if isSignedIn() && (resource.data.get('userId', '') == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.get('userId', '') == request.auth.uid);
+      allow create: if isSignedIn() && incoming().get('userId', '') == request.auth.uid;
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // 2. Channel Stats
+    match /stats/{statId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // 3. Likes
+    match /likes/{videoId}/userLikes/{userId} {
+      allow get: if isValidId(videoId) && isValidId(userId);
+      allow list: if isValidId(videoId);
+      allow create, update: if isValidId(videoId) && isValidId(userId) && request.auth.uid == userId && isValidLike(incoming());
+      allow delete: if isValidId(videoId) && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /dislikes/{videoId}/userDislikes/{userId} {
+      allow get: if isValidId(videoId) && isValidId(userId);
+      allow list: if isValidId(videoId);
+      allow create, update: if isValidId(videoId) && isValidId(userId) && request.auth.uid == userId && isValidLike(incoming());
+      allow delete: if isValidId(videoId) && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /ratings/{videoId}/userRatings/{userId} {
+      allow get: if isValidId(videoId) && isValidId(userId);
+      allow list: if isValidId(videoId);
+      allow create, update: if isValidId(videoId) && isValidId(userId) && request.auth.uid == userId;
+      allow delete: if isValidId(videoId) && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /purchases/{purchaseId} {
+      allow get: if isSignedIn() && (resource.data.get('userId', '') == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.get('userId', '') == request.auth.uid);
+      allow create: if isSignedIn() && incoming().get('userId', '') == request.auth.uid;
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /payment_sessions/{sessionId} {
+      allow get: if isSignedIn() && (resource.data.get('userId', '') == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.get('userId', '') == request.auth.uid);
+      allow create: if isSignedIn() && incoming().get('userId', '') == request.auth.uid;
+      allow update: if isAdmin() || (isSignedIn() && resource.data.get('userId', '') == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    // 4. Comments
+    match /comments/{videoId}/videoComments/{commentId} {
+      allow get: if isValidId(videoId) && isValidId(commentId);
+      allow list: if isValidId(videoId);
+      allow create: if isValidId(videoId) && isValidId(commentId) && isSignedIn() &&
+                    get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBlocked == false &&
+                    isValidComment(incoming());
+      allow delete: if isValidId(videoId) && isValidId(commentId) && (isAdmin() || existing().userId == request.auth.uid);
+    }
+
+    // Modern Notification System
+    match /global_notifications/{notificationId} {
+      allow get, list: if isSignedIn() && (isAdmin() || resource.data.get('targetType', '') == 'all' || (request.auth.uid in resource.data.get('targetUsers', [])));
+      allow create: if isSignedIn();
+      allow update, delete: if isAdmin();
+    }
+    
+    match /notification_reads/{readId} {
+      allow get, list: if isSignedIn() && (isAdmin() || resource.data.get('userId', '') == request.auth.uid);
+      allow create: if isSignedIn() && incoming().get('userId', '') == request.auth.uid;
+      allow update, delete: if isAdmin() || (isSignedIn() && resource.data.get('userId', '') == request.auth.uid);
+    }
+
+    // 6. Settings and System
+    match /settings/{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /system/{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /used_utrs/{utr} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn();
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    match /ai_memory/{userId} {
+      allow get, list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create, update: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
+    }
+    
+    // Allows subcollections under ai_memory (if used that way) or just the document
+    match /ai_memory/{userId}/{document=**} {
+      allow get, list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create, update: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
+    }
+
+    match /user_events/{userId} {
+      allow get, list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create, update: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if isAdmin();
+    }
+    
+    match /user_events/{userId}/{document=**} {
+      allow get, list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create, update: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if isAdmin();
+    }
+
+    match /ai_learning_logs/{document=**} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn();
+      allow update, delete: if isAdmin();
+    }
+
+    match /ai_corrections/{correctionId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn();
+      allow update, delete: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile and state synced to Firebase",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "profileImage": { "type": "string" },
+        "subscriptionStatus": { "type": "string", "enum": ["Active", "Expired", "Blocked", "None", "Pending"] },
+        "isAdmin": { "type": "boolean" },
+        "isBlocked": { "type": "boolean" }
+      },
+      "required": ["name", "email", "subscriptionStatus", "isAdmin", "isBlocked"]
+    },
+    "ChannelStat": {
+      "title": "ChannelStat",
+      "description": "Public channel stats",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "logo": { "type": "string" },
+        "banner": { "type": "string" },
+        "subscribers": { "type": "number" }
+      },
+      "required": ["name", "subscribers"]
+    },
+    "Like": {
+      "title": "Like",
+      "description": "A like on a video by a user",
+      "type": "object",
+      "properties": {
+        "timestamp": { "type": "number" }
+      },
+      "required": ["timestamp"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Comment on a video",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "text": { "type": "string" },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["userId", "userName", "text", "timestamp"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Notification for a user",
+      "type": "object",
+      "properties": {
+        "message": { "type": "string" },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["message", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "User" },
+      "description": "User profiles"
+    },
+    "/stats/channel": {
+      "schema": { "$ref": "ChannelStat" },
+      "description": "Global channel info"
+    },
+    "/likes/{videoId}/userLikes/{userId}": {
+      "schema": { "$ref": "Like" },
+      "description": "Video likes"
+    },
+    "/comments/{videoId}/videoComments/{commentId}": {
+      "schema": { "$ref": "Comment" },
+      "description": "Video comments"
+    },
+    "/notifications/{userId}/userNotifications/{notificationId}": {
+      "schema": { "$ref": "Notification" },
+      "description": "User notifications"
+    }
+  }
+}
